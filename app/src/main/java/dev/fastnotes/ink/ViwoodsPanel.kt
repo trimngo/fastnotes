@@ -58,15 +58,15 @@ class ViwoodsPanel internal constructor(
     private var inkLayers = false
     private var frameHandoff = false
     private var pressureInk = false
-    // Experimental USB whiteboard only: white gestures paint over black ink on the
-    // native layer instead of clearing alpha, which cannot erase visible panel ink.
+    // USB mirroring: visually erase the *entire* target stroke, matching NoteEditor.
+    // The native panel needs opaque white on affected pixels to remove old E Ink.
     private var whiteboardPaintErase = false
     private val whiteEraserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = 24f
+        strokeWidth = 4f
         blendMode = BlendMode.SRC
     }
     private val whiteEraserDot = Paint(whiteEraserPaint).apply { style = Paint.Style.FILL }
@@ -333,28 +333,55 @@ class ViwoodsPanel internal constructor(
         sampleCount++
         lastInkTime = SystemClock.uptimeMillis()
         if (strokeIsEraser && whiteboardPaintErase) {
-            // Opaque white is a visible foreground mark in the native compositor.
-            // Simply clearing to transparent here does not remove pixels already
-            // presented on an E Ink panel.
-            val a = view.screen(previous)
-            val b = view.screen(point)
-            val c = canvas!!
-            val save = c.save()
-            try {
-                c.clipRect(visibleLocal)
-                if (a == b) c.drawCircle(b.x, b.y, whiteEraserPaint.strokeWidth / 2f, whiteEraserDot)
-                else c.drawLine(a.x, a.y, b.x, b.y, whiteEraserPaint)
-            } finally { c.restoreToCount(save) }
-            val pad = whiteEraserPaint.strokeWidth.toInt() / 2 + 4
-            queueRender(Rect(floor(min(a.x, b.x)).toInt() - pad, floor(min(a.y, b.y)).toInt() - pad,
-                ceil(max(a.x, b.x)).toInt() + pad, ceil(max(a.y, b.y)).toInt() + pad))
-            // Keep the tablet's saved Note as the source of truth. White paint is
-            // only immediate E Ink visual feedback; full-stroke erasing persists
-            // via the same NativeEdit.Erase used by the normal notebook.
+            // An erase gesture removes whole vector strokes in NoteEditor.
+            // Repainting only a small white circle here leaves the tablet showing
+            // fragments that the Mac correctly removes on the next snapshot.
+            val newlyHit = ArrayList<Stroke>()
+            var damage: Rect? = null
             for (stroke in page.strokes) {
-                if (stroke.id !in erased && Eraser.hits(stroke, previous, point, eraserRadius)) {
-                    erased.add(stroke.id)
-                }
+                if (stroke.id in erased || !Eraser.hits(stroke, previous, point, eraserRadius)) continue
+                erased.add(stroke.id)
+                newlyHit.add(stroke)
+                val topLeft = view.screen(InkPoint(stroke.left, stroke.top))
+                val bottomRight = view.screen(InkPoint(stroke.right, stroke.bottom))
+                val pad = ceil(stroke.width * view.scale + 6f).toInt()
+                val affected = Rect(floor(topLeft.x).toInt() - pad,
+                    floor(topLeft.y).toInt() - pad,
+                    ceil(bottomRight.x).toInt() + pad,
+                    ceil(bottomRight.y).toInt() + pad)
+                if (damage == null) damage = affected else damage.union(affected)
+            }
+            if (newlyHit.isNotEmpty() && damage != null) {
+                val target = canvas!!
+                val save = target.save()
+                try {
+                    target.clipRect(visibleLocal)
+                    target.clipRect(damage)
+                    // Explicit white pixels erase the old native E Ink foreground.
+                    // Paint each struck stroke's complete geometry, not the
+                    // eraser's narrow travel path.
+                    for (stroke in newlyHit) {
+                        val first = stroke.points.firstOrNull() ?: continue
+                        val a = view.screen(first)
+                        whiteEraserPaint.strokeWidth = stroke.width * view.scale + 3f
+                        if (stroke.points.size == 1) {
+                            target.drawCircle(a.x, a.y, whiteEraserPaint.strokeWidth / 2f, whiteEraserDot)
+                        } else {
+                            val path = android.graphics.Path()
+                            path.moveTo(a.x, a.y)
+                            for (i in 1 until stroke.points.size) {
+                                val p = view.screen(stroke.points[i])
+                                path.lineTo(p.x, p.y)
+                            }
+                            target.drawPath(path, whiteEraserPaint)
+                        }
+                    }
+                    // Restore overlapping strokes that were not erased. The
+                    // persistent vector note and the native pixels agree.
+                    pressureRaster.ink(target, page, view, pressureWidths,
+                        damage, raster, excluded = erased)
+                } finally { target.restoreToCount(save) }
+                queueRender(damage)
             }
         } else if (strokeIsEraser) {
             var dirty: Rect? = null
@@ -491,8 +518,8 @@ class ViwoodsPanel internal constructor(
             redrawPage()
             queueRender(Rect(0, 0, view.width, view.height))
         } else if (strokeIsEraser && whiteboardPaintErase) {
-            // Keep the white native preview visible for an uninterrupted frame
-            // handoff, but actually delete hit strokes from the saved document.
+            // Visually erased full strokes are committed as identical vector
+            // deletions, then mirrored to the Mac as an authoritative snapshot.
             if (erased.isNotEmpty()) {
                 val ids = erased.toSet()
                 page = page.copy(strokes = page.strokes.filterNot { it.id in ids })
