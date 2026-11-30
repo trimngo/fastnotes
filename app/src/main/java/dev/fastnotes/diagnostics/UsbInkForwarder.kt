@@ -22,15 +22,17 @@ import org.json.JSONObject
  * The writer and heartbeat reader never block firmware's direct ink callback.
  * Documents live in NoteStore, not in this volatile socket or queue.
  */
-class UsbInkForwarder {
+class UsbInkForwarder(private val displayDensity: Float = 1f) {
     private data class Packet(
         val action: String, val x: Float, val y: Float,
-        val width: Int, val height: Int, val pressure: Int, val eraser: Boolean
+        val width: Int, val height: Int, val pressure: Int, val eraser: Boolean,
+        val eraserRadiusPx: Float
     ) {
         fun wire(): String = String.format(Locale.ROOT,
             "{\"type\":\"sample\",\"action\":\"%s\",\"x\":%.2f,\"y\":%.2f," +
-                "\"w\":%d,\"h\":%d,\"pressure\":%.4f,\"eraser\":%s}\n",
-            action, x, y, width, height, (pressure / 4096f).coerceIn(0f, 1f), eraser.toString())
+                "\"w\":%d,\"h\":%d,\"pressure\":%.4f,\"eraser\":%s,\"eraserRadiusPx\":%.2f}\n",
+            action, x, y, width, height, (pressure / 4096f).coerceIn(0f, 1f),
+            eraser.toString(), eraserRadiusPx)
     }
 
     private data class Document(val revision: Long, val note: Note, val width: Int, val height: Int) {
@@ -90,7 +92,8 @@ class UsbInkForwarder {
             MotionEvent.ACTION_HOVER_EXIT -> "leave"
             else -> return
         }
-        val packet = Packet(code, x, y, width, height, pressure, eraser)
+        val packet = Packet(code, x, y, width, height, pressure, eraser,
+            14f * displayDensity)
         if (!queue.offer(packet)) {
             queue.poll()
             queue.offer(packet)
