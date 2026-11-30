@@ -49,6 +49,29 @@ class DocumentTest {
         assertFalse(editor.canRedo)
     }
 
+    @Test fun clearPageIsUndoableAndRetainsDocumentIdentityAndMetadata() {
+        val original = Note(title = "Lecture", lineSpacing = 72f)
+        val editor = NoteEditor(original)
+        val first = editor.newStroke(listOf(InkPoint(5f, 20f)))
+        val second = editor.newStroke(listOf(InkPoint(25f, 40f)))
+        editor.addAll(listOf(first, second))
+        val id = editor.note.id
+
+        assertTrue(editor.clear())
+        assertTrue(editor.note.strokes.isEmpty())
+        assertEquals(id, editor.note.id)
+        assertEquals("Lecture", editor.note.title)
+        assertEquals(72f, editor.note.lineSpacing)
+        assertTrue(editor.canUndo)
+        assertTrue(editor.undo())
+        assertEquals(listOf(first, second), editor.note.strokes)
+        assertTrue(editor.redo())
+        assertTrue(editor.note.strokes.isEmpty())
+        assertFalse(editor.clear()) // Empty pages are a no-op, not another undo step.
+        assertTrue(editor.undo())
+        assertEquals(listOf(first, second), editor.note.strokes)
+    }
+
     @Test fun paperChangesAndScrollDoNotMoveExistingInkOrEnterUndoHistory() {
         val editor = NoteEditor(Note())
         val stroke = editor.newStroke(listOf(InkPoint(100f, 200f)))

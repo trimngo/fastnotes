@@ -58,6 +58,18 @@ class ViwoodsPanel internal constructor(
     private var inkLayers = false
     private var frameHandoff = false
     private var pressureInk = false
+    // USB mirroring: visually erase the *entire* target stroke, matching NoteEditor.
+    // The native panel needs opaque white on affected pixels to remove old E Ink.
+    private var whiteboardPaintErase = false
+    private val whiteEraserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 4f
+        blendMode = BlendMode.SRC
+    }
+    private val whiteEraserDot = Paint(whiteEraserPaint).apply { style = Paint.Style.FILL }
     // Scratch-only widths. Note/InkPoint and the notebook's on-disk format stay unchanged.
     // Each immutable list belongs to the same committed Stroke ID and point order.
     private var pressureWidths: Map<Long, List<Float>> = emptyMap()
@@ -99,6 +111,10 @@ class ViwoodsPanel internal constructor(
     @Volatile var maxRenderMicros = 0L
         private set
     var onEditsAvailable: (() -> Unit)? = null
+    /** Raw stylus input for optional USB whiteboard; callback MUST be nonblocking. */
+    @Volatile var onInkSample: ((Int, Float, Float, Int, Boolean) -> Unit)? = null
+    /** Exact canonical stroke ID removed by the fast native eraser. */
+    @Volatile var onEraseStrokeId: ((Long) -> Unit)? = null
     var onFailure: (() -> Unit)? = null
     @Volatile var active = false
         private set
@@ -143,7 +159,8 @@ class ViwoodsPanel internal constructor(
 
     fun start(context: Context, source: Bitmap, note: Note, x: Int, y: Int,
               orientation: Int, erase: Boolean = false, visible: Rect? = null, inkLayers: Boolean = false,
-              frameHandoff: Boolean = false, pressureInk: Boolean = false): Boolean {
+              frameHandoff: Boolean = false, pressureInk: Boolean = false,
+              whiteboardPaintErase: Boolean = false): Boolean {
         stop()
         val report = availabilityReport()
         if (report != "Available") { status = report; return false }
@@ -156,6 +173,7 @@ class ViwoodsPanel internal constructor(
                 this.inkLayers = inkLayers
                 this.frameHandoff = frameHandoff
                 this.pressureInk = pressureInk
+                this.whiteboardPaintErase = whiteboardPaintErase && inkLayers
                 pressureWidths = emptyMap()
                 completedRevision = 0
                 frame = source.copy(Bitmap.Config.ARGB_8888, true)
@@ -241,6 +259,17 @@ class ViwoodsPanel internal constructor(
                 val x = (args[0] as Number).toFloat() - screenBounds.left
                 val y = (args[1] as Number).toFloat() - screenBounds.top
                 val buttons = (args[7] as Number).toInt()
+                val relay = onInkSample
+                val validPenEvent = when (action) {
+                    MotionEvent.ACTION_DOWN -> inside(x, y)
+                    MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> penDown
+                    MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> inside(x, y)
+                    MotionEvent.ACTION_HOVER_EXIT -> true
+                    else -> false
+                }
+                val eventEraser = if (penDown || action == MotionEvent.ACTION_UP) strokeIsEraser
+                    else forceEraser || type == MotionEvent.TOOL_TYPE_ERASER ||
+                        buttons and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY) != 0
                 when (action) {
                     MotionEvent.ACTION_DOWN -> {
                         if (!inside(x, y)) return
@@ -265,6 +294,9 @@ class ViwoodsPanel internal constructor(
                     }
                     MotionEvent.ACTION_CANCEL -> if (penDown) finishLocked(true)
                 }
+                // Separate the visual native ink route from the Mac's pen-coordinate stream.
+                // No JSON, IO, or thread blocking is allowed inside the firmware callback.
+                if (validPenEvent) relay?.invoke(action, x, y, pressure, eventEraser)
             }
         } catch (_: Throwable) {
             status = "Native ink stopped at " + failureStage
@@ -302,7 +334,59 @@ class ViwoodsPanel internal constructor(
         }
         sampleCount++
         lastInkTime = SystemClock.uptimeMillis()
-        if (strokeIsEraser) {
+        if (strokeIsEraser && whiteboardPaintErase) {
+            // An erase gesture removes whole vector strokes in NoteEditor.
+            // Repainting only a small white circle here leaves the tablet showing
+            // fragments that the Mac correctly removes on the next snapshot.
+            val newlyHit = ArrayList<Stroke>()
+            var damage: Rect? = null
+            for (stroke in page.strokes) {
+                if (stroke.id in erased || !Eraser.hits(stroke, previous, point, eraserRadius)) continue
+                erased.add(stroke.id)
+                onEraseStrokeId?.invoke(stroke.id)
+                newlyHit.add(stroke)
+                val topLeft = view.screen(InkPoint(stroke.left, stroke.top))
+                val bottomRight = view.screen(InkPoint(stroke.right, stroke.bottom))
+                val pad = ceil(stroke.width * view.scale + 6f).toInt()
+                val affected = Rect(floor(topLeft.x).toInt() - pad,
+                    floor(topLeft.y).toInt() - pad,
+                    ceil(bottomRight.x).toInt() + pad,
+                    ceil(bottomRight.y).toInt() + pad)
+                if (damage == null) damage = affected else damage.union(affected)
+            }
+            if (newlyHit.isNotEmpty() && damage != null) {
+                val target = canvas!!
+                val save = target.save()
+                try {
+                    target.clipRect(visibleLocal)
+                    target.clipRect(damage)
+                    // Explicit white pixels erase the old native E Ink foreground.
+                    // Paint each struck stroke's complete geometry, not the
+                    // eraser's narrow travel path.
+                    for (stroke in newlyHit) {
+                        val first = stroke.points.firstOrNull() ?: continue
+                        val a = view.screen(first)
+                        whiteEraserPaint.strokeWidth = stroke.width * view.scale + 3f
+                        if (stroke.points.size == 1) {
+                            target.drawCircle(a.x, a.y, whiteEraserPaint.strokeWidth / 2f, whiteEraserDot)
+                        } else {
+                            val path = android.graphics.Path()
+                            path.moveTo(a.x, a.y)
+                            for (i in 1 until stroke.points.size) {
+                                val p = view.screen(stroke.points[i])
+                                path.lineTo(p.x, p.y)
+                            }
+                            target.drawPath(path, whiteEraserPaint)
+                        }
+                    }
+                    // Restore overlapping strokes that were not erased. The
+                    // persistent vector note and the native pixels agree.
+                    pressureRaster.ink(target, page, view, pressureWidths,
+                        damage, raster, excluded = erased)
+                } finally { target.restoreToCount(save) }
+                queueRender(damage)
+            }
+        } else if (strokeIsEraser) {
             var dirty: Rect? = null
             for (stroke in page.strokes) {
                 if (stroke.id !in erased && Eraser.hits(stroke, previous, point, eraserRadius)) {
@@ -436,6 +520,15 @@ class ViwoodsPanel internal constructor(
         if (cancel) {
             redrawPage()
             queueRender(Rect(0, 0, view.width, view.height))
+        } else if (strokeIsEraser && whiteboardPaintErase) {
+            // Visually erased full strokes are committed as identical vector
+            // deletions, then mirrored to the Mac as an authoritative snapshot.
+            if (erased.isNotEmpty()) {
+                val ids = erased.toSet()
+                page = page.copy(strokes = page.strokes.filterNot { it.id in ids })
+                pressureWidths = pressureWidths.filterKeys { it !in ids }
+                edits.add(NativeEdit.Erase(ids))
+            }
         } else if (strokeIsEraser && erased.isNotEmpty()) {
             val ids = erased.toSet()
             page = page.copy(strokes = page.strokes.filterNot { it.id in ids })
@@ -503,6 +596,16 @@ class ViwoodsPanel internal constructor(
      * A private rasterizer avoids sharing mutable Paint state with the native callback thread.
      */
     internal fun drawCompleted(target: Canvas): NativeCompletionToken? {
+        if (whiteboardPaintErase) {
+            // Preserve chronological black/white overpainting exactly as seen on
+            // the panel, including subsequent black strokes across erased areas.
+            return synchronized(lock) {
+                if (!active) return@synchronized null
+                target.drawColor(Color.WHITE)
+                frame?.let { target.drawBitmap(it, 0f, 0f, null) }
+                NativeCompletionToken(generation, completedRevision)
+            }
+        }
         val snapshot = synchronized(lock) {
             if (!active) return null
             CompletedSnapshot(page, view, pressureWidths, Rect(visibleLocal),

@@ -24,10 +24,12 @@ import dev.fastnotes.ink.Tool
 import dev.fastnotes.model.Note
 import dev.fastnotes.updates.UpdateActivity
 import dev.fastnotes.updates.UpdateState
+import dev.fastnotes.diagnostics.UsbInkForwarder
 import dev.fastnotes.diagnostics.InkTestActivity
 import dev.fastnotes.diagnostics.InkProbeLog
 import java.text.DateFormat
 import java.util.Date
+import java.util.UUID
 
 class MainActivity : Activity() {
     private val app get() = application as FastnotesApp
@@ -42,6 +44,17 @@ class MainActivity : Activity() {
     private lateinit var eraser: Button
     private lateinit var move: Button
     private lateinit var update: Button
+    private lateinit var usbButton: Button
+    @Volatile private var usbRelay: UsbInkForwarder? = null
+    private var usbEnabled = false
+    private val usbStatusTick = object : Runnable {
+        override fun run() {
+            if (usbEnabled && !isDestroyed) {
+                updateHint()
+                if (::paper.isInitialized) paper.postDelayed(this, 1400)
+            }
+        }
+    }
     private val updateObserver: (UpdateState) -> Unit = { state ->
         val label = if (state is UpdateState.Downloading) "Updating…" else "Update"
         if (update.text != label) update.text = label
@@ -78,6 +91,13 @@ class MainActivity : Activity() {
         update = button("Update") { openUpdates() }.apply { visibility = View.GONE }
         header.addView(update)
         header.addView(button("Sheets") { sheets() })
+        header.addView(button("Clear page") { confirmClearPage() }.apply {
+            contentDescription = "Clear handwriting from this sheet, after confirmation and backup"
+        })
+        usbButton = button("USB OFF") { setUsbEnabled(!usbEnabled) }.apply {
+            contentDescription = "Turn USB-C live whiteboard mirroring on or off"
+        }
+        header.addView(usbButton)
         root.addView(header)
         root.addView(rule())
 
@@ -109,11 +129,17 @@ class MainActivity : Activity() {
             onEdited = { edited() }
             onScrolled = {
                 revision++
+                syncUsbSheet()
                 status.text = "Saving…"
                 removeCallbacks(saveScroll)
                 postDelayed(saveScroll, 350)
             }
             onEngineChanged = { updateHint() }
+            onUsbSample = { action, x, y, w, h, pressure, eraser ->
+                usbRelay?.submit(action, x, y, w, h, pressure, eraser)
+            }
+            onUsbEraseStroke = { id -> usbRelay?.eraseStroke(id) }
+            onViewportChanged = { syncUsbSheet() }
             palmGuard = app.preferences.getBoolean("palmGuard", true)
             setRendering(app.preferences.getBoolean("frontBuffer", true),
                 app.preferences.getBoolean("viwoodsNativeInk", true))
@@ -156,6 +182,7 @@ class MainActivity : Activity() {
                 title.text = app.editor!!.note.title
                 status.text = if (loaded.recovered) "Recovered previous saved copy" else "Saved on this device"
                 updateButtons()
+                if (app.preferences.getBoolean("usbMirrorOn", false)) setUsbEnabled(true)
             }, {
                 status.text = "Couldn’t open sheets. Tap here to retry."
                 status.setOnClickListener { start() }
@@ -186,6 +213,8 @@ class MainActivity : Activity() {
         paper.removeCallbacks(saveScroll)
         paper.setEnvironment(false, modalCount > 0, isInMultiWindowMode)
         if (started) save()
+        // Intentionally keep the USB worker alive through brief backgrounding
+        // or cable disconnects. The document remains in local NoteStore.
         super.onPause()
     }
 
@@ -196,6 +225,7 @@ class MainActivity : Activity() {
 
     private fun edited() {
         revision++
+        syncUsbSheet()
         title.text = app.editor?.note?.title ?: "Fastnotes"
         updateButtons()
         save()
@@ -212,6 +242,87 @@ class MainActivity : Activity() {
             saveFailed = !success
             status.text = if (success) "Saved on this device" else "Couldn’t save · tap to retry"
         }
+    }
+
+    private fun syncUsbSheet() {
+        val note = app.editor?.note ?: return
+        if (::paper.isInitialized) usbRelay?.syncDocument(note, paper.width, paper.height)
+    }
+
+    private fun setUsbEnabled(enabled: Boolean) {
+        if (usbEnabled == enabled) return
+        // No clear, new sheet or fresh scratchpad is ever invoked by this toggle.
+        if (::paper.isInitialized) paper.finishGesture(false)
+        usbEnabled = enabled
+        app.preferences.edit().putBoolean("usbMirrorOn", enabled).apply()
+        if (enabled) {
+            usbRelay = UsbInkForwarder(resources.displayMetrics.density)
+            paper.setUsbMirroring(true)
+            syncUsbSheet()
+            paper.removeCallbacks(usbStatusTick)
+            paper.post(usbStatusTick)
+        } else {
+            paper.removeCallbacks(usbStatusTick)
+            paper.setUsbMirroring(false)
+            usbRelay?.close()
+            usbRelay = null
+            if (started) save()
+        }
+        usbButton.text = if (enabled) "USB ON" else "USB OFF"
+        usbButton.background = border(if (enabled) Color.BLACK else Color.WHITE)
+        usbButton.setTextColor(if (enabled) Color.WHITE else Color.BLACK)
+        updateHint()
+    }
+
+    override fun onDestroy() {
+        if (::paper.isInitialized) paper.removeCallbacks(usbStatusTick)
+        usbRelay?.close()
+        usbRelay = null
+        super.onDestroy()
+    }
+
+    /** Clear is intentionally a confirmed, undoable document edit, not a reset of USB. */
+    private fun confirmClearPage() {
+        if (!started) return
+        paper.finishGesture(false)
+        val before = app.editor?.note ?: return
+        if (before.strokes.isEmpty()) {
+            Toast.makeText(this, "This sheet is already clear", Toast.LENGTH_SHORT).show()
+            return
+        }
+        show(AlertDialog.Builder(this)
+            .setTitle("Clear this page?")
+            .setMessage("Remove all handwriting from this sheet on the tablet and Mac? " +
+                "A backup sheet will be saved first. You can also tap Undo afterward.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Clear page") { _, _ ->
+                // Keep a separate recoverable sheet even if the app restarts
+                // after clearing, when in-memory Undo is no longer available.
+                val backup = before.copy(
+                    id = UUID.randomUUID().toString(),
+                    title = ("Before clear — " + before.title).take(120),
+                    updatedAt = System.currentTimeMillis()
+                )
+                status.text = "Backing up this sheet…"
+                app.save(backup) { success ->
+                    if (isDestroyed || isFinishing) return@save
+                    if (!success) {
+                        message("Page not cleared", "The backup could not be saved. Your handwriting is untouched.")
+                        return@save
+                    }
+                    val current = app.editor?.note
+                    // A late save must not erase a different sheet or new writing.
+                    if (current?.id != before.id || current.strokes != before.strokes) {
+                        status.text = "Backup saved · current writing unchanged"
+                        return@save
+                    }
+                    if (app.editor?.clear() == true) {
+                        paper.documentChanged()
+                        edited() // Triggers normal disk save + authoritative USB snapshot.
+                        Toast.makeText(this, "Page cleared · Undo restores it", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.create())
     }
 
     private fun updateButtons() {
@@ -239,7 +350,11 @@ class MainActivity : Activity() {
                 else "Pen writes · one finger scrolls"
         }
         val engine = paper.engineLabel
-        hint.text = engine + " · " + if (engine == "Fast ink paused") "Tap this pane to resume · " + instruction else instruction
+        val usb = if (usbEnabled) if (usbRelay?.connected == true) " · USB-C linked"
+                  else " · USB-C reconnecting" else ""
+        val message = engine + usb + " · " +
+            if (engine == "Fast ink paused") "Tap this pane to resume · " + instruction else instruction
+        if (hint.text.toString() != message) hint.text = message
     }
 
     private fun sheets() {
@@ -260,6 +375,7 @@ class MainActivity : Activity() {
                         title.text = app.editor!!.note.title
                         selectTool(Tool.PEN)
                         save(); updateButtons()
+                        syncUsbSheet()
                     }
                     .setNegativeButton("Close", null)
                 show(builder.create())
@@ -284,6 +400,7 @@ class MainActivity : Activity() {
                 title.text = loaded.note.title
                 status.text = if (loaded.recovered) "Recovered previous saved copy" else "Saved on this device"
                 updateButtons()
+                syncUsbSheet()
             }, { message("Couldn’t open sheet", "The current sheet and the saved files have been preserved.") })
         }
     }
