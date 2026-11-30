@@ -73,9 +73,26 @@ This branch's GitHub Actions APK uses the default runner's temporary debug
 signing key. A later downloaded APK may not install over the old USB preview.
 Uninstalling `dev.fastnotes.usbpreview` **deletes that test app's saved sheets**.
 Before installing any update over a version that contains valuable notes,
-export/back up the data or use a stable local signing key. Do NOT uninstall
-the original `dev.fastnotes`; it is a different package. Stable app signing
-and safe migration remain prerequisites before this becomes lecture-ready.
+**make a verified backup before uninstalling**:
+
+```sh
+bash live-whiteboard/preview-backup.sh backup
+```
+
+This saves the experimental app's sheet files as a timestamped tar archive
+on your Mac Desktop (and stops the app so the files cannot change during
+the backup). If Android later refuses an update because of a signature
+mismatch, you may uninstall **only** `dev.fastnotes.usbpreview`, install the
+new debug APK, and restore the saved archive:
+
+```sh
+bash live-whiteboard/preview-backup.sh restore ~/Desktop/fastnotes-preview-backup-YYYYMMDD-HHMMSS.tar
+```
+
+Replace the placeholder with your actual backup path. Always inspect the
+backup output first; don't uninstall on backup failure. Do NOT uninstall the
+original `dev.fastnotes`; it is a different package. Stable app signing is
+still needed before this becomes lecture-ready.
 
 This has been compiled and unit-tested in CI, but actual physical E Ink erasing,
 pressure and tablet/USB recovery require an on-device test. The normal
