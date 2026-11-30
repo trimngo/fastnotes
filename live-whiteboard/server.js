@@ -106,6 +106,8 @@ const ink=net.createServer(socket=>{
            e.w>0 && e.h>0 && e.w<10000 && e.h<10000) {
           publish({type:'sample',action:e.action,x:e.x,y:e.y,
             w:e.w,h:e.h,eraser:e.eraser===true,
+            eraserRadiusPx:Number.isFinite(e.eraserRadiusPx) &&
+              e.eraserRadiusPx>0 && e.eraserRadiusPx<200 ? e.eraserRadiusPx : 14,
             pressure:Number.isFinite(e.pressure)?e.pressure:0});
         }
       }catch(_){/* Never let a bad packet erase a stored document. */}
