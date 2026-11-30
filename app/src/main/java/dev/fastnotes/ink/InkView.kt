@@ -86,6 +86,7 @@ class InkView(context: Context, private val panel: ViwoodsPanel = ViwoodsPanel()
     var onEngineChanged: (() -> Unit)? = null
     // Raw local native stylus stream; the callback must never perform IO.
     @Volatile var onUsbSample: ((Int, Float, Float, Int, Int, Int, Boolean) -> Unit)? = null
+    @Volatile var onUsbEraseStroke: ((Long) -> Unit)? = null
     private var handoffImage: Bitmap? = null
     private var handoffRevision = 0L
     @Volatile private var handoffDrawn = 0L
@@ -101,6 +102,7 @@ class InkView(context: Context, private val panel: ViwoodsPanel = ViwoodsPanel()
         panel.onInkSample = { action, x, y, pressure, erase ->
             onUsbSample?.invoke(action, x, y, width, height, pressure, erase)
         }
+        panel.onEraseStrokeId = { strokeId -> onUsbEraseStroke?.invoke(strokeId) }
         setBackgroundColor(Color.WHITE)
         clipChildren = true
         clipToPadding = true
