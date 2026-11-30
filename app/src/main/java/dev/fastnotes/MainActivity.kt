@@ -255,7 +255,7 @@ class MainActivity : Activity() {
         usbEnabled = enabled
         app.preferences.edit().putBoolean("usbMirrorOn", enabled).apply()
         if (enabled) {
-            usbRelay = UsbInkForwarder()
+            usbRelay = UsbInkForwarder(resources.displayMetrics.density)
             paper.setUsbMirroring(true)
             syncUsbSheet()
             paper.removeCallbacks(usbStatusTick)
