@@ -48,8 +48,8 @@ displayedStrokes=0;
 send({type:'sample',action:'move',eraser:true,x:100,y:100,w:1000,h:800});
 assert.equal(displayedStrokes,0,'Eraser motion must not paint an unmatched white brush');
 
-displayedStrokes=0;
 send(sheet);
+displayedStrokes=0;
 send({type:'history',events:[{type:'erase-stroke',id:11}]});
 assert.equal(displayedStrokes,1,'History should rebuild erased IDs after reconnect');
 
