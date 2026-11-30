@@ -26,7 +26,10 @@ appears in `adb devices` if authorization or USB data mode changes.
 1. Install the separate **Fastnotes USB preview** test APK. Open
    **Fastnotes**, not the separate **Fastnotes Ink Test** launcher.
 2. Open a saved sheet (or make a new one). Its pen, Erase, Undo, Redo,
-   and Sheets controls work without USB.
+   **Clear page**, and Sheets controls work without USB. To clear, tap
+   **Clear page** in the header and confirm. Fastnotes first saves a separate
+   **Before clear — [sheet title]** recovery sheet, then clears the current
+   sheet as a single **Undo** step; both changes mirror to the Mac.
 3. Tap **USB OFF** in the main screen header to turn it **USB ON**.
    You can switch it back off without clearing or deleting the sheet.
 4. Write normally. Strokes appear live on the Mac. The document remains
@@ -52,9 +55,11 @@ use **Sheets** to return to the prior sheet; the prior sheet remains saved.
   not implemented yet.
 - **Live pen samples:** are temporary overlays between completed-document
   snapshots. They aren't the saved document.
-- **Eraser:** the USB native renderer provides a white-painted live preview and
-  commits whole-stroke erasures to the saved vector sheet. The Mac view
-  redraws from the canonical note after each completed gesture.
+- **Eraser:** the USB native renderer removes an entire hit stroke, including
+  white native pixel restoration and replay of surviving overlapping ink.
+  Each struck stroke ID is sent to the Mac immediately, so both displays
+  remove the **same stroke**, not different widths of a white brush.
+  The canonical saved document then confirms the result at pen-up.
 - **Hover:** a cursor ring appears on the Mac if the firmware or Android view
   delivers proximity input. This doesn't draw a permanent stroke.
 - **No networking outside the cable:** all receiver ports are bound to
