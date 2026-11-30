@@ -62,6 +62,13 @@ class NoteEditor(initial: Note) {
         if (ids.isNotEmpty()) change(note.strokes.filterNot { it.id in ids })
     }
 
+    /** Empty the current sheet as one undoable edit; the sheet itself is preserved. */
+    fun clear(): Boolean {
+        if (note.strokes.isEmpty()) return false
+        change(emptyList())
+        return true
+    }
+
     private fun change(strokes: List<Stroke>) {
         if (strokes == note.strokes) return
         undo.addLast(Edit(note.strokes, strokes))
