@@ -26,13 +26,17 @@ class UsbInkForwarder(private val displayDensity: Float = 1f) {
     private data class Packet(
         val action: String, val x: Float, val y: Float,
         val width: Int, val height: Int, val pressure: Int, val eraser: Boolean,
-        val eraserRadiusPx: Float
+        val eraserRadiusPx: Float,
+        val erasedStrokeId: Long? = null
     ) {
-        fun wire(): String = String.format(Locale.ROOT,
+        fun wire(): String {
+            if (erasedStrokeId != null) return "{\"type\":\"erase-stroke\",\"id\":$erasedStrokeId}\n"
+            return String.format(Locale.ROOT,
             "{\"type\":\"sample\",\"action\":\"%s\",\"x\":%.2f,\"y\":%.2f," +
                 "\"w\":%d,\"h\":%d,\"pressure\":%.4f,\"eraser\":%s,\"eraserRadiusPx\":%.2f}\n",
             action, x, y, width, height, (pressure / 4096f).coerceIn(0f, 1f),
             eraser.toString(), eraserRadiusPx)
+        }
     }
 
     private data class Document(val revision: Long, val note: Note, val width: Int, val height: Int) {
@@ -94,6 +98,16 @@ class UsbInkForwarder(private val displayDensity: Float = 1f) {
         }
         val packet = Packet(code, x, y, width, height, pressure, eraser,
             14f * displayDensity)
+        if (!queue.offer(packet)) {
+            queue.poll()
+            queue.offer(packet)
+        }
+    }
+
+    /** Erase events name the actual NoteEditor stroke, not approximate cursor pixels. */
+    fun eraseStroke(id: Long) {
+        if (!running.get() || id < 0) return
+        val packet = Packet("", 0f, 0f, 0, 0, 0, true, 0f, erasedStrokeId = id)
         if (!queue.offer(packet)) {
             queue.poll()
             queue.offer(packet)
