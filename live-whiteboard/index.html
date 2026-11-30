@@ -21,7 +21,7 @@ canvas {position:fixed;inset:0;width:100%;height:100%;display:block}
 const canvas=document.getElementById('paper'),ctx=canvas.getContext('2d');
 const status=document.getElementById('status'),message=document.getElementById('message');
 const cursor=document.getElementById('cursor');
-let base=null, events=[], current=null;
+let base=null, events=[], current=null, erasedIds=new Set();
 const sane=n=>Number.isFinite(n)&&Math.abs(n)<1e7;
 function resize(){
  canvas.width=Math.round(innerWidth*devicePixelRatio);
@@ -60,6 +60,9 @@ function renderStroke(points,width){
  }else ctx.stroke();
 }
 function draw(e){
+ // A tablet eraser deletes full saved strokes; never draw a white brush on
+ // the Mac, since it creates fragments that cannot match the tablet.
+ if(e.eraser){current=null;return;}
  if(e.action==='hover'||e.action==='leave')return;
  if(e.action==='cancel'){current=null;return;}
  const p=coords(e);
@@ -81,9 +84,11 @@ function redraw(){
  current=null;
  if(base&&Array.isArray(base.strokes)){
   // Restores all completed strokes from the saved tablet document.
-  for(const stroke of base.strokes)renderStroke(stroke.points,stroke.width);
+  for(const stroke of base.strokes){
+   if(!erasedIds.has(stroke.id))renderStroke(stroke.points,stroke.width);
+  }
  }
- for(const e of events)draw(e);
+ for(const e of events)if(e.type==='sample'&&!e.eraser)draw(e);
 }
 function showHover(e){
  if(e.action==='leave'){cursor.style.display='none';return;}
@@ -102,11 +107,24 @@ feed.onmessage=({data})=>{
   if(!e.connected)cursor.style.display='none';
   status.dataset.connected=String(e.connected);
   message.textContent=e.connected?'USB-C connected':(base?'USB-C disconnected · sheet saved':'Waiting for USB-C AiPaper...');
- }else if(e.type==='snapshot'){base=e;events=[];cursor.style.display='none';redraw();}
- else if(e.type==='history'){events=e.events;redraw();}
+ }else if(e.type==='snapshot'){
+  base=e;events=[];erasedIds=new Set();cursor.style.display='none';redraw();
+ }
+ else if(e.type==='history'){
+  events=e.events;erasedIds=new Set(
+    events.filter(x=>x.type==='erase-stroke').map(x=>x.id));
+  redraw();
+ }
+ else if(e.type==='erase-stroke'){
+  if(!erasedIds.has(e.id)){
+   erasedIds.add(e.id);events.push(e);redraw();
+  }
+ }
  else if(e.type==='sample'){
   if(e.action==='hover'||e.action==='leave')showHover(e);
-  else{cursor.style.display='none';events.push(e);draw(e);}
+  else{
+   cursor.style.display='none';events.push(e);draw(e);
+  }
  }
 };
 </script></body></html>
