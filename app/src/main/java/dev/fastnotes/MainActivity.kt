@@ -138,6 +138,7 @@ class MainActivity : Activity() {
             onUsbSample = { action, x, y, w, h, pressure, eraser ->
                 usbRelay?.submit(action, x, y, w, h, pressure, eraser)
             }
+            onUsbEraseStroke = { id -> usbRelay?.eraseStroke(id) }
             onViewportChanged = { syncUsbSheet() }
             palmGuard = app.preferences.getBoolean("palmGuard", true)
             setRendering(app.preferences.getBoolean("frontBuffer", true),
