@@ -113,6 +113,8 @@ class ViwoodsPanel internal constructor(
     var onEditsAvailable: (() -> Unit)? = null
     /** Raw stylus input for optional USB whiteboard; callback MUST be nonblocking. */
     @Volatile var onInkSample: ((Int, Float, Float, Int, Boolean) -> Unit)? = null
+    /** Exact canonical stroke ID removed by the fast native eraser. */
+    @Volatile var onEraseStrokeId: ((Long) -> Unit)? = null
     var onFailure: (() -> Unit)? = null
     @Volatile var active = false
         private set
@@ -341,6 +343,7 @@ class ViwoodsPanel internal constructor(
             for (stroke in page.strokes) {
                 if (stroke.id in erased || !Eraser.hits(stroke, previous, point, eraserRadius)) continue
                 erased.add(stroke.id)
+                onEraseStrokeId?.invoke(stroke.id)
                 newlyHit.add(stroke)
                 val topLeft = view.screen(InkPoint(stroke.left, stroke.top))
                 val bottomRight = view.screen(InkPoint(stroke.right, stroke.bottom))
