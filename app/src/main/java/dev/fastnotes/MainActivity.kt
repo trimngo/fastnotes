@@ -29,6 +29,7 @@ import dev.fastnotes.diagnostics.InkTestActivity
 import dev.fastnotes.diagnostics.InkProbeLog
 import java.text.DateFormat
 import java.util.Date
+import java.util.UUID
 
 class MainActivity : Activity() {
     private val app get() = application as FastnotesApp
@@ -90,6 +91,9 @@ class MainActivity : Activity() {
         update = button("Update") { openUpdates() }.apply { visibility = View.GONE }
         header.addView(update)
         header.addView(button("Sheets") { sheets() })
+        header.addView(button("Clear page") { confirmClearPage() }.apply {
+            contentDescription = "Clear handwriting from this sheet, after confirmation and backup"
+        })
         usbButton = button("USB OFF") { setUsbEnabled(!usbEnabled) }.apply {
             contentDescription = "Turn USB-C live whiteboard mirroring on or off"
         }
@@ -274,6 +278,50 @@ class MainActivity : Activity() {
         usbRelay?.close()
         usbRelay = null
         super.onDestroy()
+    }
+
+    /** Clear is intentionally a confirmed, undoable document edit, not a reset of USB. */
+    private fun confirmClearPage() {
+        if (!started) return
+        paper.finishGesture(false)
+        val before = app.editor?.note ?: return
+        if (before.strokes.isEmpty()) {
+            Toast.makeText(this, "This sheet is already clear", Toast.LENGTH_SHORT).show()
+            return
+        }
+        show(AlertDialog.Builder(this)
+            .setTitle("Clear this page?")
+            .setMessage("Remove all handwriting from \"\u00024{before.title}\" on the tablet and Mac? " +
+                "A backup sheet will be saved first. You can also tap Undo afterward.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Clear page") { _, _ ->
+                // Keep a separate recoverable sheet even if the app restarts
+                // after clearing, when in-memory Undo is no longer available.
+                val backup = before.copy(
+                    id = UUID.randomUUID().toString(),
+                    title = ("Before clear — " + before.title).take(120),
+                    updatedAt = System.currentTimeMillis()
+                )
+                status.text = "Backing up this sheet…"
+                app.save(backup) { success ->
+                    if (isDestroyed || isFinishing) return@save
+                    if (!success) {
+                        message("Page not cleared", "The backup could not be saved. Your handwriting is untouched.")
+                        return@save
+                    }
+                    val current = app.editor?.note
+                    // A late save must not erase a different sheet or new writing.
+                    if (current?.id != before.id || current.strokes != before.strokes) {
+                        status.text = "Backup saved · current writing unchanged"
+                        return@save
+                    }
+                    if (app.editor?.clear() == true) {
+                        paper.documentChanged()
+                        edited() // Triggers normal disk save + authoritative USB snapshot.
+                        Toast.makeText(this, "Page cleared · Undo restores it", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.create())
     }
 
     private fun updateButtons() {
