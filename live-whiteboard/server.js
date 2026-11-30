@@ -28,7 +28,8 @@ function publish(data) {
     events = [];
     persistSnapshot(data);
   }
-  if (data.type === 'sample' && !['hover','leave'].includes(data.action)) {
+  if (data.type === 'erase-stroke' ||
+      (data.type === 'sample' && !['hover','leave'].includes(data.action))) {
     events.push(data);
     if (events.length > MAX_EVENTS) events = events.slice(-MAX_EVENTS);
   }
@@ -99,6 +100,9 @@ const ink=net.createServer(socket=>{
            Number.isFinite(e.viewHeight) && e.viewHeight>0 &&
            Array.isArray(e.strokes)) {
           publish(e);
+        }
+        if(e.type==='erase-stroke' && Number.isSafeInteger(e.id) && e.id>=0) {
+          publish({type:'erase-stroke',id:e.id});
         }
         if(e.type==='sample' &&
            ['down','move','up','cancel','hover','leave'].includes(e.action) &&
