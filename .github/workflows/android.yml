@@ -24,8 +24,10 @@ jobs:
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
       - name: Compile and package preview
         run: ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
-      - name: Node receiver syntax
-        run: node --check live-whiteboard/server.js
+      - name: Mac USB receiver and browser checks
+        run: |
+          node --check live-whiteboard/server.js
+          node live-whiteboard/browser-smoke-test.js
       - name: Upload isolated USB preview APK
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
