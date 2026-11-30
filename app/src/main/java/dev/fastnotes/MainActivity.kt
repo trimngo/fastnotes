@@ -291,7 +291,7 @@ class MainActivity : Activity() {
         }
         show(AlertDialog.Builder(this)
             .setTitle("Clear this page?")
-            .setMessage("Remove all handwriting from \"\u00024{before.title}\" on the tablet and Mac? " +
+            .setMessage("Remove all handwriting from this sheet on the tablet and Mac? " +
                 "A backup sheet will be saved first. You can also tap Undo afterward.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear page") { _, _ ->
