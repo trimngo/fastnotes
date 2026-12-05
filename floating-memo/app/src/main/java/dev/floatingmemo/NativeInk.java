@@ -33,7 +33,7 @@ final class NativeInk {
   final Runnable watch=new Runnable(){public void run(){
    if(closed)return;long now=SystemClock.uptimeMillis();long c=callSince,b=waitSince;
    if((c>0&&now-c>2500)||(b>0&&now-b>4000)){
-    poisoned=true;accepting=false;active=false;
+    poisoned=true;accepting=false;active=false;Diagnostics.nativeStatus="firmware timeout";
     if(current==Session.this)current=null;
     if(service.mode!=null)service.mode.setText("Fast: reboot");
     android.util.Log.e("FloatingMemo","Native firmware timeout; reboot may be required");
@@ -42,8 +42,8 @@ final class NativeInk {
    service.handler.postDelayed(this,500);
   }};
   Object call(String name,Object... a)throws Exception{
-   callSince=SystemClock.uptimeMillis();
-   try{for(Method m:methods){if(!m.getName().equals(name)||m.getParameterCount()!=a.length)continue;Class<?>[] types=m.getParameterTypes();boolean ok=true;for(int i=0;i<a.length;i++){Class<?> t=types[i];Object v=a[i];if(v==null?t.isPrimitive():t==int.class?!(v instanceof Integer):t==boolean.class?!(v instanceof Boolean):!t.isInstance(v)){ok=false;break;}}if(ok){Object r=m.invoke(api,a);if(Boolean.FALSE.equals(r))throw new IllegalStateException(name+" rejected");return r;}}throw new NoSuchMethodException(name);}finally{callSince=0;}
+   callSince=SystemClock.uptimeMillis();long started=callSince;Diagnostics.nativeCalls++;
+   try{for(Method m:methods){if(!m.getName().equals(name)||m.getParameterCount()!=a.length)continue;Class<?>[] types=m.getParameterTypes();boolean ok=true;for(int i=0;i<a.length;i++){Class<?> t=types[i];Object v=a[i];if(v==null?t.isPrimitive():t==int.class?!(v instanceof Integer):t==boolean.class?!(v instanceof Boolean):!t.isInstance(v)){ok=false;break;}}if(ok){Object r=m.invoke(api,a);if(Boolean.FALSE.equals(r))throw new IllegalStateException(name+" rejected");return r;}}throw new NoSuchMethodException(name);}finally{long elapsed=SystemClock.uptimeMillis()-started;Diagnostics.maxCallMs=Math.max(Diagnostics.maxCallMs,elapsed);if(elapsed>100)Diagnostics.slowCalls++;callSince=0;}
   }
   Object opt(String n,Object... a){try{return call(n,a);}catch(Throwable t){return null;}}
   void open(){
@@ -57,7 +57,7 @@ final class NativeInk {
     listener=Proxy.newProxyInstance(iface.getClassLoader(),new Class<?>[]{iface},(proxy,m,args)->{switch(m.getName()){case "hashCode":return System.identityHashCode(proxy);case "equals":return proxy==args[0];case "toString":return "Memo native listener";case "onInput":if(args!=null&&args.length==8)enqueue(args);return null;default:return null;}});
     call("setWritingInputlistener",listener);call("setWritingEnabled",true);if(oldMode!=null&&(oldMode>=0&&oldMode<=4||oldMode==17))opt("setPictureMode",4);
     waitSince=0;opened=true;
-    service.handler.post(()->{if(current==this&&accepting&&!poisoned){active=true;service.mode.setText("Fast: ON");}});
+    service.handler.post(()->{if(current==this&&accepting&&!poisoned){active=true;Diagnostics.nativeStatus="active";service.mode.setText("Fast: ON");}});
     if(!accepting)close();
    }catch(Throwable t){callSince=0;android.util.Log.w("FloatingMemo","Native start failed",t);failed();}
   }
@@ -69,9 +69,9 @@ final class NativeInk {
    synchronized(queueLock){
     if(!accepting)return;
     if(queue.size()>=96&&(s.action==MotionEvent.ACTION_MOVE||s.action==MotionEvent.ACTION_HOVER_MOVE)){
-      Sample tail=queue.peekLast();if(tail!=null&&(tail.action==MotionEvent.ACTION_MOVE||tail.action==MotionEvent.ACTION_HOVER_MOVE))queue.removeLast();else return;
+      Sample tail=queue.peekLast();if(tail!=null&&(tail.action==MotionEvent.ACTION_MOVE||tail.action==MotionEvent.ACTION_HOVER_MOVE)){queue.removeLast();Diagnostics.queueDrops++;}else {Diagnostics.queueDrops++;return;}
     }
-    if(queue.size()>=128){overflow=true;accepting=false;}
+    if(queue.size()>=128){overflow=true;accepting=false;Diagnostics.queueDrops++;}
     else queue.addLast(s);
     if(!scheduled){scheduled=true;WORK.post(this::drain);}
    }
@@ -101,11 +101,11 @@ final class NativeInk {
    if(r.intersect(0,0,w,h)){r.offset(left,top);call("renderWriting",r);}
   }
   void finish(){
-   if(stroke==null)return;MemoStore.Stroke done=stroke;stroke=null;
+   if(stroke==null)return;MemoStore.Stroke done=stroke;stroke=null;Diagnostics.strokes++;
    service.handler.post(()->service.nativeStroke(note,done));
    if(api!=null){Canvas c=new Canvas(background);c.drawColor(Color.TRANSPARENT,PorterDuff.Mode.CLEAR);c.drawBitmap(foreground,0,0,null);opt("setWritingJavaBackgroundBitmap",background,orientation,left,top);opt("onWritingEnd");}
   }
-  void failed(){accepting=false;service.handler.post(()->{if(current==this){current=null;active=false;service.mode.setText("Fast: failed");}});close();}
+  void failed(){accepting=false;Diagnostics.nativeStatus="failed";service.handler.post(()->{if(current==this){current=null;active=false;service.mode.setText("Fast: failed");}});close();}
   void close(){
    if(closed)return;accepting=false;
    synchronized(queueLock){queue.clear();}
