@@ -6,3 +6,6 @@ Tap Palm off in the toolbar to block touches across the app content behind the m
 
 ## v0.3-safe
 ANR isolation build: standard Android stylus path only (no ENote calls), async coalesced atomic saves, completed strokes immutable, incremental drawing, resize commits on release. Palm Lock remains. Native renderer preserved as reference, not compiled. Existing JSON format unchanged. Test sustained writing and repeated reopen before reintroducing native rendering; device ANR traces required to establish the root cause. Debug signing may differ from previous builds.
+
+## v0.4-fast
+Restores transparent ENote native ink by default. Firmware calls execute on a dedicated process-wide worker; callback queue bounded with MOVE coalescing. UI never waits on native locks. Timeout warns Fast: reboot and stops new native sessions for that process. Async saves, incremental committed drawing and Palm Lock retained. Device latency and actual ANR root cause remain unverified. Debug signature may differ.
