@@ -2,15 +2,20 @@ name: Floating Memo APK
 on:
   push:
     branches: [floating-memo]
-  pull_request:
-    branches: [main]
-    paths: ['floating-memo/**', '.github/workflows/floating-memo.yml']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: floating-memo-build-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      MEMO_KEYSTORE: ${{ secrets.FLOATING_MEMO_KEYSTORE }}
+      MEMO_KEY_PASSWORD: ${{ secrets.FLOATING_MEMO_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -24,9 +29,72 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
       - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
-      - run: ./gradlew --no-daemon -p floating-memo :app:assembleDebug
-      - uses: actions/upload-artifact@v4
+      - name: Build
+        run: |
+          ./gradlew --no-daemon -p floating-memo :app:assembleDebug :app:assembleRelease
+      - name: Sign update APK
+        if: env.MEMO_KEYSTORE != '' && env.MEMO_KEY_PASSWORD != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/memo-signing.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$MEMO_KEYSTORE" | base64 -d > "$key"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          unsigned="floating-memo/app/build/outputs/apk/release/app-release-unsigned.apk"
+          mkdir -p "$RUNNER_TEMP/memo-publish"
+          "$tools/zipalign" -f -p 4 "$unsigned" "$RUNNER_TEMP/memo-aligned.apk"
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias floatingmemo --ks-pass env:MEMO_KEY_PASSWORD --key-pass env:MEMO_KEY_PASSWORD --out "$RUNNER_TEMP/memo-signed.apk" "$RUNNER_TEMP/memo-aligned.apk"
+          "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/memo-signed.apk"
+          "$tools/aapt" dump badging "$RUNNER_TEMP/memo-signed.apk" > "$RUNNER_TEMP/memo-badging.txt"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, shutil
+          t=pathlib.Path(os.environ['RUNNER_TEMP'])
+          apk=t/'memo-signed.apk'
+          m=re.search(r"package: name='dev\.floatingmemo' versionCode='(\d+)' versionName='([^']+)'", (t/'memo-badging.txt').read_text())
+          if not m: raise SystemExit('Wrong APK package')
+          v=int(m[1]); name=m[2]; filename=f'FloatingMemo-{v}.apk'
+          dest=t/'memo-publish'
+          shutil.copyfile(apk,dest/filename)
+          (dest/'latest.json').write_text(json.dumps({'versionCode':v,'versionName':name,'file':filename,'size':apk.stat().st_size,'sha256':hashlib.sha256(apk.read_bytes()).hexdigest()},indent=2)+'\n')
+          PY
+      - name: Upload signed APK
+        if: env.MEMO_KEYSTORE != '' && env.MEMO_KEY_PASSWORD != ''
+        uses: actions/upload-artifact@v4
         with:
-          name: floating-memo-apk
+          name: floating-memo-signed
+          path: ${{ runner.temp }}/memo-publish/
+          if-no-files-found: error
+      - name: Upload diagnostic debug APK (not for permanent updates)
+        if: env.MEMO_KEYSTORE == '' || env.MEMO_KEY_PASSWORD == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: floating-memo-debug-no-update-key
           path: floating-memo/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Publish update channel
+        if: github.ref == 'refs/heads/floating-memo' && env.MEMO_KEYSTORE != '' && env.MEMO_KEY_PASSWORD != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'Floating Memo build'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git ls-remote --exit-code --heads origin floating-memo-updates >/dev/null 2>&1; then
+            git fetch origin floating-memo-updates
+            git checkout --detach FETCH_HEAD
+            if [ -f latest.json ]; then
+              python3 - <<'PY'
+          import json,os,pathlib
+          old=json.load(open('latest.json')); new=json.load(open(pathlib.Path(os.environ['RUNNER_TEMP'])/'memo-publish/latest.json'))
+          if new['versionCode']<=old['versionCode']: raise SystemExit('Published version already exists; increase versionCode')
+          PY
+            fi
+          else
+            git checkout --orphan floating-memo-updates
+            git rm -rf .
+          fi
+          cp "$RUNNER_TEMP"/memo-publish/* .
+          git add latest.json FloatingMemo-*.apk
+          git commit -m "Publish signed Floating Memo APK"
+          git push origin HEAD:refs/heads/floating-memo-updates

@@ -9,3 +9,8 @@ ANR isolation build: standard Android stylus path only (no ENote calls), async c
 
 ## v0.4-fast
 Restores transparent ENote native ink by default. Firmware calls execute on a dedicated process-wide worker; callback queue bounded with MOVE coalescing. UI never waits on native locks. Timeout warns Fast: reboot and stops new native sessions for that process. Async saves, incremental committed drawing and Palm Lock retained. Device latency and actual ANR root cause remain unverified. Debug signature may differ.
+
+## v0.5 in-app updates and diagnostics
+Check for updates from the launcher screen. Downloads use the separate public floating-memo-updates branch, verified by hash, package name, version and matching certificate before Android confirms installation. Notes are never uploaded. Copy diagnostics includes memory, native timing/queue counters and recent Android process exit details (main thread ANR frames if provided by Android); share explicitly. No automatic upload.
+
+One-time signing setup: run `bash floating-memo/setup-signing.sh` from a checkout on a trusted computer with Java, openssl and an authenticated GitHub CLI. The script creates a private PKCS12 key outside the repository and stores its base64 and password in GitHub Actions secrets. Preserve the key and password privately. Never commit either. Subsequent push builds sign with the same key and publish automatically to a separate update branch. Without the secrets, CI only produces a diagnostic debug artifact; do not install that as your long-term updater. Existing debug builds may not share the new signing key; backup notes before any uninstall. Android confirmation is required for updates. On-device validation remains required.
