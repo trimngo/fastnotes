@@ -20,4 +20,11 @@ fi
 base64 < "$key" | tr -d '\n' | gh secret set FLOATING_MEMO_KEYSTORE --repo trimngo/fastnotes
 gh secret set FLOATING_MEMO_KEY_PASSWORD --repo trimngo/fastnotes < "$passfile"
 echo "Signing secrets saved. Keep $folder backed up privately. Never share these files."
-gh workflow run floating-memo.yml --repo trimngo/fastnotes --ref floating-memo
+# Push a no-content-change commit to the dedicated branch. workflow_dispatch
+# is not reliable for a workflow absent from the default branch.
+api="repos/trimngo/fastnotes/git"
+head="$(gh api "$api/ref/heads/floating-memo" --jq .object.sha)"
+tree="$(gh api "$api/commits/$head" --jq .tree.sha)"
+next="$(gh api --method POST "$api/commits" -f message="Trigger signed Floating Memo build" -f tree="$tree" -f "parents[]=$head" --jq .sha)"
+gh api --method PATCH "$api/refs/heads/floating-memo" -f sha="$next" -F force=false >/dev/null
+echo "Build: https://github.com/trimngo/fastnotes/actions"
