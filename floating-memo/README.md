@@ -3,3 +3,6 @@ Independent Android app (dev.floatingmemo) for an always-on-top, movable, resiza
 
 ## v0.2 Palm Lock
 Tap Palm off in the toolbar to block touches across the app content behind the memo. The transparent host window expands to the available screen, while the memo stays movable and resizable. Palm ON is shown in inverse colors. Tap again, minimize, close, or turn the screen off to release; the notification also has a Close memo action. System bars and protected screens remain under Android control. Native pen is restarted after geometry changes. Device testing is still required. CI debug APK signatures may differ across independent runners; do not uninstall an existing copy containing notes without first backing them up.
+
+## v0.3-safe
+ANR isolation build: standard Android stylus path only (no ENote calls), async coalesced atomic saves, completed strokes immutable, incremental drawing, resize commits on release. Palm Lock remains. Native renderer preserved as reference, not compiled. Existing JSON format unchanged. Test sustained writing and repeated reopen before reintroducing native rendering; device ANR traces required to establish the root cause. Debug signing may differ from previous builds.
