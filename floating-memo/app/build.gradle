@@ -1,5 +1,5 @@
 plugins { id 'com.android.application' }
-android { namespace 'dev.floatingmemo'; compileSdk 36; defaultConfig { applicationId 'dev.floatingmemo'; minSdk 26; targetSdk 30; versionCode 7; versionName '0.7-fast' }; compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 } }
+android { namespace 'dev.floatingmemo'; compileSdk 36; defaultConfig { applicationId 'dev.floatingmemo'; minSdk 26; targetSdk 30; versionCode 8; versionName '0.8-fast' }; compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 } }
 
 // Sideloaded Viwoods ENote app: target 30 is required for native ink compatibility.
 android { lint { disable 'ExpiredTargetSdkVersion', 'OldTargetApi' } }

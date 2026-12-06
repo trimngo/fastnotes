@@ -17,7 +17,8 @@ final class NativeInk {
   if(poisoned){service.mode.setText("Fast: reboot");return;}
   if(current!=null||view.pointer!=-1||view.bitmap==null)return;
   int[] xy=new int[2];view.getLocationOnScreen(xy);
-  Session q=new Session(view.bitmap.copy(Bitmap.Config.ARGB_8888,true),service.store.current(),xy[0],xy[1],service.getResources().getConfiguration().orientation,service.dp(8),service.dp(1),service.dp(3));
+  Bitmap visible=view.viewportSnapshot();if(visible==null)return;
+  Session q=new Session(visible,service.store.current(),xy[0],xy[1],service.getResources().getConfiguration().orientation,service.dp(8),service.dp(1),service.dp(3));
   current=q;service.mode.setText("Fast: starting");q.waitSince=SystemClock.uptimeMillis();
   WORK.post(q::open);service.handler.postDelayed(q.watch,500);
  }

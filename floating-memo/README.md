@@ -17,3 +17,6 @@ One-time signing setup: run `bash floating-memo/setup-signing.sh` from a checkou
 
 ## v0.7 fixed-coordinate viewport
 All pen points are stored in fixed canvas pixels, with origin at the writing area's top-left. Resize only changes the visible clipping rectangle and native surface; handwriting position and width are unchanged. Shrinking hides, never deletes, ink outside the viewport. Expanding reveals it again. Legacy normalized notes are converted once at the first measured viewport; older creation dimensions were not saved, so migration preserves their appearance at that viewport rather than recovering historical sizes. Notes remain local and retain pressure and stroke order. No change to pen-contact detection, update channel or signing.
+
+## v0.8 responsive resizing
+Dragging the resize handle shows a lightweight outline on a fixed, non-touchable overlay. The actual viewport updates once on release (cancel leaves size unchanged). Fixed-coordinate ink uses a reusable screen-sized backing raster so most viewport changes do not allocate a replacement or replay strokes. Native ink receives only an exact-size clipped snapshot of the new viewport, with no scaling. Native start is suspended during resize and resumes after the existing layout delay. Device e-ink preview performance remains to be verified.
