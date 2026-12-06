@@ -110,8 +110,8 @@ final class NativeInk {
    stroke=new MemoStore.Stroke();call("onWritingStart");call("setWritingJavaBitmap",foreground,orientation,left,top);append(x,y,p);
   }
   void append(float x,float y,float p)throws Exception{
-   MemoStore.Point b=new MemoStore.Point(x/w,y/h,p),a=stroke.points.isEmpty()?b:stroke.points.get(stroke.points.size()-1);stroke.points.add(b);
-   float ax=a.x*w,ay=a.y*h;paint.setStrokeWidth(minWidth+extraWidth*(float)(Math.log1p(3*p)/Math.log(4)));
+   MemoStore.Point b=new MemoStore.Point(x,y,p),a=stroke.points.isEmpty()?b:stroke.points.get(stroke.points.size()-1);stroke.points.add(b);
+   float ax=a.x,ay=a.y;paint.setStrokeWidth(minWidth+extraWidth*(float)(Math.log1p(3*p)/Math.log(4)));
    if(ax==x&&ay==y)canvas.drawCircle(x,y,paint.getStrokeWidth()/2,paint);else canvas.drawLine(ax,ay,x,y,paint);
    Rect r=new Rect((int)Math.min(ax,x)-pad,(int)Math.min(ay,y)-pad,(int)Math.max(ax,x)+pad+1,(int)Math.max(ay,y)+pad+1);
    if(r.intersect(0,0,w,h)){r.offset(left,top);call("renderWriting",r);}

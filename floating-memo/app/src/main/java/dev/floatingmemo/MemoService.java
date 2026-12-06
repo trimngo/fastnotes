@@ -12,7 +12,7 @@ public class MemoService extends Service {
  WindowManager wm; WindowManager.LayoutParams p; FrameLayout root; LinearLayout panel,toolbar,footer; Ink ink; TextView title,status,mode,palmButton; MemoStore store;
  final Handler handler=new Handler(Looper.getMainLooper()); NativeInk nativeInk; boolean minimized,attached,erase,palmLocked,fastWanted=true,screenOff; long saveRevision; int w,h,shade=110;
 
- final Runnable startNative=()->{if(attached&&!minimized&&!erase&&!screenOff&&fastWanted&&ink!=null&&ink.bitmap!=null)nativeInk.start(ink);};
+ final Runnable startNative=()->{if(attached&&!minimized&&!erase&&!screenOff&&fastWanted&&ink!=null&&ink.bitmap!=null&&!store.legacyNormalized)nativeInk.start(ink);};
  final BroadcastReceiver screen=new BroadcastReceiver(){public void onReceive(Context c,Intent i){screenOff=Intent.ACTION_SCREEN_OFF.equals(i.getAction());if(screenOff){pauseInk();if(palmLocked)setPalmLock(false,false);}else schedule();}};
  int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
  int sw(){return getResources().getDisplayMetrics().widthPixels;} int sh(){return getResources().getDisplayMetrics().heightPixels;}
@@ -57,6 +57,7 @@ public class MemoService extends Service {
  wm.addView(root,windowParams());attached=true;save();schedule();}
  void save(){
   if(title!=null)title.setText("Memo "+(store.index+1)+"/"+store.notes.size());
+  if(store.legacyNormalized)return;
   if(status!=null)status.setText("Saving…");
   final long revision=++saveRevision;
   store.saveAsync(ok->handler.post(()->{if(status!=null&&revision==saveRevision)status.setText(ok?"Saved":"SAVE FAILED");}));
@@ -96,15 +97,15 @@ public class MemoService extends Service {
  class Ink extends View{
  Bitmap bitmap; Canvas cache; final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG); MemoStore.Stroke stroke; int pointer=-1;
  Ink(){super(MemoService.this);paint.setColor(Color.BLACK);paint.setStrokeCap(Paint.Cap.ROUND);}
- @Override protected void onSizeChanged(int a,int b,int oa,int ob){if(a>0&&b>0){pauseInk();Bitmap previous=bitmap;bitmap=Bitmap.createBitmap(a,b,Bitmap.Config.ARGB_8888);cache=new Canvas(bitmap);rebuild();if(previous!=null)previous.recycle();schedule();}}
+ @Override protected void onSizeChanged(int a,int b,int oa,int ob){if(a>0&&b>0){pauseInk();Bitmap previous=bitmap;bitmap=Bitmap.createBitmap(a,b,Bitmap.Config.ARGB_8888);cache=new Canvas(bitmap);boolean migrated=store.migrateLegacy(a,b);rebuild();if(previous!=null)previous.recycle();if(migrated)save();schedule();}}
  float width(float v){return dp(1)+dp(3)*(float)(Math.log1p(3*Math.max(0,Math.min(1,v)))/Math.log(4));}
- void segment(Canvas c,Paint pp,MemoStore.Point a,MemoStore.Point b,int w,int h){float x=a.x*w,y=a.y*h,xx=b.x*w,yy=b.y*h;pp.setStrokeWidth(width(b.p));if(x==xx&&y==yy)c.drawCircle(x,y,pp.getStrokeWidth()/2,pp);else c.drawLine(x,y,xx,yy,pp);}
- void rebuild(){if(cache==null)return;bitmap.eraseColor(Color.TRANSPARENT);for(MemoStore.Stroke s:store.current().strokes){MemoStore.Point prev=null;for(MemoStore.Point q:s.points){segment(cache,paint,prev==null?q:prev,q,getWidth(),getHeight());prev=q;}}invalidate();}
+ void segment(Canvas c,Paint pp,MemoStore.Point a,MemoStore.Point b){float x=a.x,y=a.y,xx=b.x,yy=b.y;pp.setStrokeWidth(width(b.p));if(x==xx&&y==yy)c.drawCircle(x,y,pp.getStrokeWidth()/2,pp);else c.drawLine(x,y,xx,yy,pp);}
+ void rebuild(){if(cache==null)return;bitmap.eraseColor(Color.TRANSPARENT);for(MemoStore.Stroke s:store.current().strokes){MemoStore.Point prev=null;for(MemoStore.Point q:s.points){segment(cache,paint,prev==null?q:prev,q);prev=q;}}invalidate();}
  @Override protected void onDraw(Canvas c){c.drawColor(Color.argb(shade,255,255,255));if(bitmap!=null)c.drawBitmap(bitmap,0,0,null);}
- void append(float x,float y,float pressure){if(stroke==null||cache==null)return;MemoStore.Point b=new MemoStore.Point(Math.max(0,Math.min(1,x/getWidth())),Math.max(0,Math.min(1,y/getHeight())),pressure);MemoStore.Point a=stroke.points.isEmpty()?b:stroke.points.get(stroke.points.size()-1);stroke.points.add(b);segment(cache,paint,a,b,getWidth(),getHeight());invalidate();}
- void eraseAt(float x,float y){ArrayList<MemoStore.Stroke> a=store.current().strokes;for(int i=a.size()-1;i>=0;i--){for(MemoStore.Point q:a.get(i).points){if(Math.hypot(x-q.x*getWidth(),y-q.y*getHeight())<dp(14)){a.remove(i);rebuild();save();return;}}}}
+ void append(float x,float y,float pressure){if(stroke==null||cache==null)return;MemoStore.Point b=new MemoStore.Point(Math.max(0,Math.min(getWidth(),x)),Math.max(0,Math.min(getHeight(),y)),pressure);MemoStore.Point a=stroke.points.isEmpty()?b:stroke.points.get(stroke.points.size()-1);stroke.points.add(b);segment(cache,paint,a,b);invalidate();}
+ void eraseAt(float x,float y){ArrayList<MemoStore.Stroke> a=store.current().strokes;for(int i=a.size()-1;i>=0;i--){for(MemoStore.Point q:a.get(i).points){if(Math.hypot(x-q.x,y-q.y)<dp(14)){a.remove(i);rebuild();save();return;}}}}
  void finish(){if(stroke!=null){MemoStore.Stroke done=stroke;stroke=null;if(!done.points.isEmpty()){store.current().strokes.add(done);save();}}pointer=-1;}
- void accept(MemoStore.Stroke s){if(!s.points.isEmpty()){store.current().strokes.add(s);MemoStore.Point prev=null;for(MemoStore.Point q:s.points){if(cache!=null)segment(cache,paint,prev==null?q:prev,q,getWidth(),getHeight());prev=q;}invalidate();save();}}
+ void accept(MemoStore.Stroke s){if(!s.points.isEmpty()){store.current().strokes.add(s);MemoStore.Point prev=null;for(MemoStore.Point q:s.points){if(cache!=null)segment(cache,paint,prev==null?q:prev,q);prev=q;}invalidate();save();}}
  @Override public boolean onTouchEvent(MotionEvent e){if(nativeInk!=null&&nativeInk.active)return true;int a=e.getActionMasked(),j=e.getActionIndex();if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_POINTER_DOWN){if(pointer!=-1||!(e.getToolType(j)==MotionEvent.TOOL_TYPE_STYLUS||e.getToolType(j)==MotionEvent.TOOL_TYPE_ERASER))return true;handler.removeCallbacks(startNative);pointer=e.getPointerId(j);if(erase||e.getToolType(j)==MotionEvent.TOOL_TYPE_ERASER){eraseAt(e.getX(j),e.getY(j));return true;}stroke=new MemoStore.Stroke();append(e.getX(j),e.getY(j),e.getPressure(j));return true;}if(a==MotionEvent.ACTION_CANCEL){finish();return true;}int k=e.findPointerIndex(pointer);if(k<0){if(pointer!=-1)finish();return true;}if(a==MotionEvent.ACTION_MOVE){if(stroke!=null){for(int i=0;i<e.getHistorySize();i++)append(e.getHistoricalX(k,i),e.getHistoricalY(k,i),e.getHistoricalPressure(k,i));append(e.getX(k),e.getY(k),e.getPressure(k));}else eraseAt(e.getX(k),e.getY(k));}else if((a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_POINTER_UP)&&e.getPointerId(j)==pointer){if(stroke!=null)append(e.getX(k),e.getY(k),e.getPressure(k));finish();schedule();}return true;}
  }
 }
