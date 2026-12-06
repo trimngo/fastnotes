@@ -27,7 +27,7 @@ final class NativeInk {
   final MemoStore.Note note;final int left,top,w,h,orientation,pad,minWidth,extraWidth;
   final Bitmap foreground,background;final Canvas canvas;final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
   final Object queueLock=new Object();final ArrayDeque<Sample> queue=new ArrayDeque<>();
-  volatile boolean accepting=true,closed=false,opened=false;volatile long callSince,waitSince;boolean scheduled,overflow;
+  volatile boolean accepting=true,closed=false,opened=false;volatile long callSince,waitSince;boolean scheduled,overflow,contactQueued,contactDown;
   Object api,listener;Method[] methods;Integer oldMode;MemoStore.Stroke stroke;
   Session(Bitmap bitmap,MemoStore.Note n,int x,int y,int o,int p,int mn,int ex){foreground=bitmap;background=bitmap.copy(Bitmap.Config.ARGB_8888,true);canvas=new Canvas(foreground);note=n;left=x;top=y;w=bitmap.getWidth();h=bitmap.getHeight();orientation=o;pad=p;minWidth=mn;extraWidth=ex;paint.setColor(Color.BLACK);paint.setStrokeCap(Paint.Cap.ROUND);}
   final Runnable watch=new Runnable(){public void run(){
@@ -65,11 +65,19 @@ final class NativeInk {
    if(!accepting||!opened)return;
    int tool=((Number)a[4]).intValue();if(tool!=MotionEvent.TOOL_TYPE_STYLUS)return;
    Sample s=new Sample(((Number)a[0]).floatValue()-left,((Number)a[1]).floatValue()-top,((Number)a[2]).intValue(),((Number)a[5]).intValue());
-   if(s.action==MotionEvent.ACTION_HOVER_MOVE&&s.raw<=0)return;
    synchronized(queueLock){
     if(!accepting)return;
-    if(queue.size()>=96&&(s.action==MotionEvent.ACTION_MOVE||s.action==MotionEvent.ACTION_HOVER_MOVE)){
-      Sample tail=queue.peekLast();if(tail!=null&&(tail.action==MotionEvent.ACTION_MOVE||tail.action==MotionEvent.ACTION_HOVER_MOVE)){queue.removeLast();Diagnostics.queueDrops++;}else {Diagnostics.queueDrops++;return;}
+    // Hover is never pen contact, even if the firmware reports nonzero pressure.
+    // Keep just the first hover after a DOWN as a non-droppable lift boundary.
+    if(s.action==MotionEvent.ACTION_HOVER_ENTER||s.action==MotionEvent.ACTION_HOVER_MOVE||s.action==MotionEvent.ACTION_HOVER_EXIT){
+     if(!contactQueued)return;
+     contactQueued=false;
+     s=new Sample(s.x,s.y,0,MotionEvent.ACTION_CANCEL);
+    }else if(s.action==MotionEvent.ACTION_DOWN)contactQueued=true;
+    else if(s.action==MotionEvent.ACTION_UP||s.action==MotionEvent.ACTION_CANCEL){if(!contactQueued)return;contactQueued=false;}
+    else if(s.action!=MotionEvent.ACTION_MOVE||!contactQueued)return;
+    if(queue.size()>=96&&s.action==MotionEvent.ACTION_MOVE){
+      Sample tail=queue.peekLast();if(tail!=null&&tail.action==MotionEvent.ACTION_MOVE){queue.removeLast();Diagnostics.queueDrops++;}else {Diagnostics.queueDrops++;return;}
     }
     if(queue.size()>=128){overflow=true;accepting=false;Diagnostics.queueDrops++;}
     else queue.addLast(s);
@@ -88,10 +96,18 @@ final class NativeInk {
   }
   void receive(Sample s)throws Exception{
    int action=s.action;float x=s.x,y=s.y;boolean inside=x>=0&&y>=0&&x<w&&y<h;float p=Math.max(0,Math.min(1,(s.raw-410f)/3686f));
-   if(action==MotionEvent.ACTION_HOVER_MOVE)action=stroke!=null?MotionEvent.ACTION_MOVE:MotionEvent.ACTION_DOWN;
-   if(action==MotionEvent.ACTION_DOWN){if(!inside)return;finish();stroke=new MemoStore.Stroke();call("onWritingStart");call("setWritingJavaBitmap",foreground,orientation,left,top);append(x,y,p);}
-   else if(action==MotionEvent.ACTION_MOVE&&stroke!=null){if(inside)append(x,y,p);else finish();}
-   else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){if(stroke!=null&&inside&&action==MotionEvent.ACTION_UP){float prev=stroke.points.isEmpty()?p:stroke.points.get(stroke.points.size()-1).p;append(x,y,s.raw>0?p:prev);}finish();}
+   // Explicit DOWN arms contact; a positive-pressure DOWN or subsequent MOVE
+   // can begin ink. A zero-pressure lift or hover never adds a point.
+   if(action==MotionEvent.ACTION_DOWN){finish();contactDown=inside;if(contactDown&&s.raw>0)begin(x,y,p);}
+   else if(action==MotionEvent.ACTION_MOVE&&contactDown){
+    if(!inside||(s.raw<=0&&stroke!=null)){contactDown=false;finish();}
+    else if(s.raw>0){if(stroke==null)begin(x,y,p);else append(x,y,p);}
+   }
+   else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL||
+           action==MotionEvent.ACTION_HOVER_ENTER||action==MotionEvent.ACTION_HOVER_MOVE||action==MotionEvent.ACTION_HOVER_EXIT){contactDown=false;finish();}
+  }
+  void begin(float x,float y,float p)throws Exception{
+   stroke=new MemoStore.Stroke();call("onWritingStart");call("setWritingJavaBitmap",foreground,orientation,left,top);append(x,y,p);
   }
   void append(float x,float y,float p)throws Exception{
    MemoStore.Point b=new MemoStore.Point(x/w,y/h,p),a=stroke.points.isEmpty()?b:stroke.points.get(stroke.points.size()-1);stroke.points.add(b);
